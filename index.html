@@ -7,65 +7,76 @@
     <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
     
     <style>
-        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; background-color: #f4f4f9; height: 100vh; overflow: hidden; }
-        #webcam-container canvas { width: 100vw; height: 100vh; object-fit: cover; }
-        #status { position: absolute; top: 10px; background: rgba(0,0,0,0.6); color: white; padding: 8px 15px; border-radius: 20px; font-size: 14px; z-index: 10; text-align: center;}
-        /* Styling for our mandatory tap-to-start button */
-        #start-btn { padding: 15px 30px; font-size: 18px; font-weight: bold; color: white; background-color: #007bff; border: none; border-radius: 8px; cursor: pointer; box-shadow: 0 4px 6px rgba(0,0,0,0.1); z-index: 20; }
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; margin: 0; background-color: #f4f4f9; height: 100vh; }
+        #status { background: rgba(0,0,0,0.8); color: white; padding: 12px 20px; border-radius: 20px; font-size: 16px; text-align: center; margin-bottom: 20px; width: 80%; max-width: 300px;}
+        #scan-btn { padding: 18px 35px; font-size: 18px; font-weight: bold; color: white; background-color: #007bff; border: none; border-radius: 30px; cursor: pointer; box-shadow: 0 4px 10px rgba(0,0,0,0.2); width: 80%; max-width: 300px;}
+        #scan-btn:disabled { background-color: #ccc; cursor: not-allowed; }
+        #preview { max-width: 80%; max-height: 40vh; border-radius: 10px; margin-top: 20px; display: none; object-fit: contain; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
     </style>
 </head>
 <body>
-    <div id="status">AI Scanner Setup Ready</div>
-    <button id="start-btn" onclick="init()">Tap to Start Camera</button>
-    <div id="webcam-container"></div>
+
+    <div id="status">Loading AI Model...</div>
+    
+    <input type="file" accept="image/*" capture="environment" id="camera-input" style="display: none;" onchange="analyzePhoto(event)">
+    
+    <button id="scan-btn" onclick="document.getElementById('camera-input').click()" disabled>Open Camera</button>
+    
+    <img id="preview" alt="Captured Scan Preview">
 
     <script type="text/javascript">
         // ⚠️ PASTE YOUR COPIED TEACHABLE MACHINE LINK HERE:
         const URL = "https://teachablemachine.withgoogle.com/models/eUcXBHCx1/"; 
 
-        let model, webcam, maxPredictions;
+        let model, maxPredictions;
 
-        async function init() {
-            // Instantly hide button once the user taps it
-            document.getElementById("start-btn").style.display = "none";
-            
+        // Automatically load the AI files securely when the web wrapper boots up
+        window.onload = async function() {
             try {
                 const modelURL = URL + "model.json";
                 const metadataURL = URL + "metadata.json";
-
-                document.getElementById("status").innerText = "1/2 Loading AI Model...";
                 model = await tmImage.load(modelURL, metadataURL);
                 maxPredictions = model.getTotalClasses();
-
-                document.getElementById("status").innerText = "2/2 Requesting Camera Access...";
-                webcam = new tmImage.Webcam(window.innerWidth, window.innerHeight, false); 
                 
-                await webcam.setup({ facingMode: "environment" }); 
-                await webcam.play();
-                
-                document.getElementById("status").innerText = "Scanning active...";
-                window.requestAnimationFrame(loop);
+                document.getElementById("status").innerText = "AI Scanner Ready!";
+                document.getElementById("scan-btn").disabled = false;
             } catch (error) {
-                document.getElementById("status").innerText = "Error: " + error.message;
+                document.getElementById("status").innerText = "Model Load Error: " + error.message;
             }
         }
 
-        async function loop() {
-            webcam.update(); 
-            await predict();
-            window.requestAnimationFrame(loop);
-        }
+        async function analyzePhoto(event) {
+            const file = event.target.files[0];
+            if (!file) return;
 
-        async function predict() {
-            const prediction = await model.predict(webcam.canvas);
-            let highestPrediction = { className: "", probability: 0 };
-            for (let i = 0; i < maxPredictions; i++) {
-                if (prediction[i].probability > highestPrediction.probability) {
-                    highestPrediction = prediction[i];
+            document.getElementById("status").innerText = "Analyzing photo...";
+            
+            const imgElement = document.getElementById("preview");
+            imgElement.src = URL.createObjectURL(file);
+            imgElement.style.display = "block";
+            
+            // Wait for the native photo to populate the document container before passing it to TensorFlow
+            imgElement.onload = async () => {
+                try {
+                    const prediction = await model.predict(imgElement);
+                    let highestPrediction = { className: "", probability: 0 };
+                    
+                    for (let i = 0; i < maxPredictions; i++) {
+                        if (prediction[i].probability > highestPrediction.probability) {
+                            highestPrediction = prediction[i];
+                        }
+                    }
+                    
+                    // Render verification updates to the web view interface surface
+                    document.getElementById("status").innerText = "Result: " + highestPrediction.className + " (" + Math.round(highestPrediction.probability * 100) + "%)";
+                    
+                    // Transmit your verified classification results back up to your Thunkable logic blocks
+                    if (highestPrediction.probability > 0.65) {
+                        ThunkableWebviewerExtension.postMessage(highestPrediction.className);
+                    }
+                } catch (err) {
+                    document.getElementById("status").innerText = "Prediction Error: " + err.message;
                 }
-            }
-            if (highestPrediction.probability > 0.75) {
-                ThunkableWebviewerExtension.postMessage(highestPrediction.className);
             }
         }
     </script>
